@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaGifProfile</string>
+    <string name="description">Shows a GIF of your choice as your own profile photo in WhatsApp, on this phone only.</string>
+    <string name="status_on">LSPosed is connected.</string>
+    <string name="status_off">LSPosed is not connected: enable the module and open this app again.</string>
+    <string name="pick">Pick a GIF</string>
+    <string name="on">Show the GIF as my profile photo</string>
+    <string name="saved">GIF saved. Reopen WhatsApp to see it.</string>
+    <string name="not_gif">That file is not a GIF.</string>
+    <string name="hint">Only you see the GIF, in your own WhatsApp: Settings, your profile, and the chat with yourself. Nothing is uploaded; others keep seeing your normal photo.</string>
+</resources>

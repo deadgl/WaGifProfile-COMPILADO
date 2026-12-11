@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="description">Mostra um GIF à sua escolha como sua foto de perfil no WhatsApp, só no seu celular.</string>
+    <string name="status_on">LSPosed conectado.</string>
+    <string name="status_off">LSPosed não conectado: ative o módulo e abra este app de novo.</string>
+    <string name="pick">Escolher GIF</string>
+    <string name="on">Mostrar o GIF como minha foto de perfil</string>
+    <string name="saved">GIF salvo. Reabra o WhatsApp para ver.</string>
+    <string name="not_gif">Esse arquivo não é um GIF.</string>
+    <string name="hint">Só você vê o GIF, no seu WhatsApp: Configurações, seu perfil e a conversa com você mesmo. Nada é enviado; os outros continuam vendo sua foto normal.</string>
+</resources>
