@@ -1,0 +1,132 @@
+name: Compilar WaGifProfile
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Preparar o SDK 37
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0"
+          fi
+          if [[ ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+          fi
+
+      - name: Compilar o APK de release
+        run: bash ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Transferir o APK para a etapa de assinatura
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intermediario-sem-assinatura
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  assinar:
+    needs: compilar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      # Esta máquina recebe apenas o APK. Ela não executa o código do repositório.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: intermediario-sem-assinatura
+          path: entrada
+
+      - name: Preparar as ferramentas de assinatura
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+          fi
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+
+      - name: Conferir o pacote e o alinhamento
+        run: |
+          set -euo pipefail
+          apk=entrada/app-release-unsigned.apk
+          aapt2 dump badging "$apk" > "$RUNNER_TEMP/pacote.txt"
+          grep -Fq "package: name='app.trick0xc.wagifprofile'" "$RUNNER_TEMP/pacote.txt"
+          unzip -p "$apk" META-INF/xposed/java_init.list | grep -Fx 'app.trick0xc.wagifprofile.GifProfileModule'
+          zipalign -c -P 16 4 "$apk"
+
+      - name: Assinar e verificar
+        id: assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          pasta="$(mktemp -d "$RUNNER_TEMP/assinatura.XXXXXXXX")"
+          chave="$pasta/chave.p12"
+          trap 'rm -f "$chave"; rmdir "$pasta"' EXIT
+
+          if [[ -z "$KEYSTORE_BASE64" && -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::warning::Chave temporária. Este APK de teste não atualiza instalações anteriores."
+            export KEYSTORE_PASSWORD="$(openssl rand -hex 32)"
+            keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$chave" \
+              -alias wagifprofile -keyalg RSA -keysize 3072 -validity 10000 \
+              -dname "CN=WaGifProfile Test" -storepass:env KEYSTORE_PASSWORD \
+              -keypass:env KEYSTORE_PASSWORD
+            saida=WaGifProfile-teste.apk
+          elif [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" ]]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$chave"
+            saida=WaGifProfile.apk
+          else
+            echo "::error::Configure os dois secrets KEYSTORE_BASE64 e KEYSTORE_PASSWORD."
+            exit 1
+          fi
+          unset KEYSTORE_BASE64
+
+          apksigner sign --ks "$chave" --ks-type PKCS12 --ks-key-alias wagifprofile \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --v4-signing-enabled false --out "$saida" entrada/app-release-unsigned.apk
+          unset KEYSTORE_PASSWORD
+          apksigner verify --verbose --print-certs "$saida"
+          echo "apk=$saida" >> "$GITHUB_OUTPUT"
+
+      - name: Disponibilizar o APK para download
+        id: publicar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.assinatura.outputs.apk }}
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Mostrar o link para baixar no celular
+        env:
+          URL_APK: ${{ steps.publicar.outputs.artifact-url }}
+          APK: ${{ steps.assinatura.outputs.apk }}
+        run: |
+          echo "### [Baixar $APK]($URL_APK)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$APK" == "WaGifProfile-teste.apk" ]]; then
+            echo "A chave de teste muda a cada execução. Configure os dois secrets para atualizar sem desinstalar." >> "$GITHUB_STEP_SUMMARY"
+          fi
