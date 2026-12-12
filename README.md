@@ -1,4 +1,5 @@
 # WaGifProfile
+## fork idêntico ao original mas compilado
 
 An LSPosed module (libxposed API 102) that shows a GIF of your choice as **your own profile photo** in WhatsApp and WhatsApp Business, **on your phone only**. Nothing is uploaded. Other people keep seeing your normal photo.
 
