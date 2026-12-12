@@ -36,4 +36,4 @@ Requires Android 9+ and an LSPosed build that supports the libxposed API 102 (fo
 
 GPL-3.0. See `LICENSE`.
 
-1
+2 (coloquei chave errada)
