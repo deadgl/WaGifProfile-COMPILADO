@@ -1,4 +1,4 @@
-name: Compilar WaGifProfile
+name: Compilar e publicar WaGifProfile
 
 on:
   push:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   compilar:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -47,10 +48,10 @@ jobs:
 
   assinar:
     needs: compilar
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions: {}
+    permissions:
+      contents: write
     steps:
       # Esta máquina recebe apenas o APK. Ela não executa o código do repositório.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -111,22 +112,73 @@ jobs:
           apksigner verify --verbose --print-certs "$saida"
           echo "apk=$saida" >> "$GITHUB_OUTPUT"
 
-      - name: Disponibilizar o APK para download
-        id: publicar
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: ${{ steps.assinatura.outputs.apk }}
-          archive: false
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Mostrar o link para baixar no celular
+      - name: Publicar o APK em Releases
         env:
-          URL_APK: ${{ steps.publicar.outputs.artifact-url }}
+          GH_TOKEN: ${{ github.token }}
           APK: ${{ steps.assinatura.outputs.apk }}
         run: |
-          echo "### [Baixar $APK]($URL_APK)" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          tag="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          titulo="WaGifProfile • build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          hash="$(sha256sum "$APK" | cut -d ' ' -f 1)"
+          notas="$RUNNER_TEMP/release.md"
+          {
+            echo "Módulo para LSPosed com suporte à API 102. O GIF aparece apenas no seu aparelho."
+            echo
+            echo "[Código-fonte desta versão]($base/tree/$GITHUB_SHA)"
+            echo
+            printf 'SHA-256 do APK: `%s`\n' "$hash"
+          } > "$notas"
+
           if [[ "$APK" == "WaGifProfile-teste.apk" ]]; then
-            echo "A chave de teste muda a cada execução. Configure os dois secrets para atualizar sem desinstalar." >> "$GITHUB_STEP_SUMMARY"
+            opcao=--prerelease
+            titulo="$titulo (teste)"
+            echo >> "$notas"
+            echo "Assinatura temporária. Esta versão de teste não atualiza uma instalação anterior." >> "$notas"
+          elif [[ "$APK" == "WaGifProfile.apk" ]]; then
+            # Uma reexecução antiga não deve substituir a versão atual.
+            atual="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')"
+            opcao=--latest
+            if [[ "$atual" != "$GITHUB_SHA" ]]; then
+              opcao=--latest=false
+            fi
+          else
+            echo "::error::Nome de APK inesperado."
+            exit 1
+          fi
+
+          gh release create "$tag" "$APK" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$titulo" --notes-file "$notas" "$opcao"
+
+          {
+            echo "### [Baixar $APK]($base/releases/download/$tag/$APK)"
+            echo "[Abrir a release]($base/releases/tag/$tag)"
+            if [[ "$opcao" == "--latest" ]]; then
+              echo
+              echo "[Link fixo para a versão atual]($base/releases/latest/download/WaGifProfile.apk)"
+            elif [[ "$opcao" == "--prerelease" ]]; then
+              echo
+              echo "Chave temporária. Configure KEYSTORE_BASE64 e KEYSTORE_PASSWORD para manter a assinatura."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  limpar:
+    name: Remover a cópia intermediária
+    needs: assinar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Apagar somente o APK sem assinatura desta execução
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY/actions"
+          id="$(gh api "$repo/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name == "intermediario-sem-assinatura") | .id')"
+          if [[ "$id" =~ ^[0-9]+$ ]]; then
+            gh api --method DELETE "$repo/artifacts/$id"
           fi
